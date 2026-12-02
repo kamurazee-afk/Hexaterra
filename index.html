@@ -91,10 +91,12 @@ td,th{padding:6px;border-bottom:1px solid var(--line);text-align:left}
 .card{width:150px}
 }
 @media(prefers-reduced-motion:reduce){.die.roll{animation:none}}
+#camCtl{position:fixed;left:max(10px,env(safe-area-inset-left,0px));top:58%;transform:translateY(-50%);display:flex;flex-direction:column;gap:6px;z-index:2}#camCtl button{width:40px;height:40px;border-radius:12px;border:1px solid rgba(255,255,255,.25);background:rgba(20,24,40,.62);color:#fff;font-size:19px;line-height:1;cursor:pointer;touch-action:none;-webkit-user-select:none;user-select:none;backdrop-filter:blur(4px)}#camCtl button:active{background:rgba(232,121,43,.8)}
 </style>
 
 </head><body>
 <canvas id="cv"></canvas>
+<div id="camCtl" aria-label="Câmera"><button data-c="l" title="Girar">⟲</button><button data-c="r" title="Girar">⟳</button><button data-c="u" title="Mais de cima">▲</button><button data-c="d" title="Mais de lado">▼</button><button data-c="i" title="Aproximar">＋</button><button data-c="o" title="Afastar">－</button><button data-c="h" title="Voltar à vista inicial">⌂</button></div>
 <div id="hud" hidden>
   <header id="top" class="panel">
     <span class="ft">Hexaterra</span>
@@ -152,7 +154,7 @@ const INTR=[null,{k:'calma',n:'Calmaria',txt:'Nada acontece.'},{k:'calma',n:'Cal
 const S3=Math.sqrt(3),DIRS=[[1,0],[1,-1],[0,-1],[-1,0],[-1,1],[0,1]],RAD=3;
 const hexXZ=(q,r)=>[S3*(q+r/2),1.5*r];
 const pips=n=>n?6-Math.abs(7-n):0;
-const NUMS=[2,2,3,3,3,3,4,4,4,4,5,5,5,5,6,6,6,6,8,8,8,9,9,9,9,10,10,10,10,11,11,11,11,12,12];
+const NUMS=[2,3,3,3,3,4,4,4,4,5,5,5,5,6,6,6,6,8,8,8,9,9,9,9,10,10,10,10,11,11,11,11,12];
 function cells(){const c=[];for(let q=-RAD;q<=RAD;q++)for(let r=-RAD;r<=RAD;r++)if(Math.abs(q+r)<=RAD)c.push([q,r]);return c}
 function drawNumbers(hexes){
   const red=n=>n===6||n===8;
@@ -161,7 +163,7 @@ function drawNumbers(hexes){
   return hexes;
 }
 function buildBoard(){
-  const t=shuffle(['ma','ba','la','gr','fe'].flatMap(k=>Array(7).fill(k)).concat(['ds','ds']));
+  const t=shuffle([...Array(7).fill('ma'),...Array(7).fill('la'),...Array(7).fill('gr'),...Array(6).fill('ba'),...Array(6).fill('fe'),'ds','ds','ds','ds']);
   return drawNumbers(cells().map(([q,r],i)=>({q,r,t:t[i],n:0})));
 }
 let G=null;
@@ -419,16 +421,28 @@ function markVert(v,col='#ffd27a'){const vt=G.verts[v];
   const hit=new THREE.Mesh(new THREE.SphereGeometry(.2,8,6),new THREE.MeshBasicMaterial({transparent:true,opacity:0,depthWrite:false}));hit.position.copy(s.position);hit.userData={kind:'vert',v};markG.add(hit)}
 function markEdge(e,col='#ffd27a'){const E=G.edges[e],a=G.verts[E.a],b=G.verts[E.b];
   const m=new THREE.Mesh(new THREE.BoxGeometry(.5,.07,.12),new THREE.MeshBasicMaterial({color:col,transparent:true,opacity:.9}));m.position.set((a.x+b.x)/2,.08,(a.z+b.z)/2);m.rotation.y=-Math.atan2(b.z-a.z,b.x-a.x);m.userData={kind:'edge',e};markG.add(m);markers.push(m)}
-const orb={th:.35,ph:.82,r:innerWidth<760?18:14};
-function placeCam(){orb.ph=Math.max(.25,Math.min(1.38,orb.ph));orb.r=Math.max(6,Math.min(26,orb.r));const sh=innerWidth<760?2.6:1.8;
-  cam.position.set(orb.r*Math.sin(orb.ph)*Math.sin(orb.th),orb.r*Math.cos(orb.ph),orb.r*Math.sin(orb.ph)*Math.cos(orb.th));cam.lookAt(Math.sin(orb.th)*sh,0,Math.cos(orb.th)*sh)}
-const ptrs=new Map();let down=null,pinch=0;
-cv.addEventListener('pointerdown',e=>{try{cv.setPointerCapture(e.pointerId)}catch(_){}ptrs.set(e.pointerId,{x:e.clientX,y:e.clientY});down={x:e.clientX,y:e.clientY,moved:0}});
+const orb={th:.35,ph:.82,r:innerWidth<760?18:14,x:0,z:0};const ORB0={...orb};
+function placeCam(){orb.ph=Math.max(.12,Math.min(1.45,orb.ph));orb.r=Math.max(4,Math.min(34,orb.r));const d=Math.hypot(orb.x,orb.z);if(d>7){orb.x*=7/d;orb.z*=7/d}const sh=innerWidth<760?2.6:1.8;
+  cam.position.set(orb.x+orb.r*Math.sin(orb.ph)*Math.sin(orb.th),orb.r*Math.cos(orb.ph),orb.z+orb.r*Math.sin(orb.ph)*Math.cos(orb.th));cam.lookAt(orb.x+Math.sin(orb.th)*sh,0,orb.z+Math.cos(orb.th)*sh)}
+function panBy(dx,dy){const k=orb.r*.0019*(cam.fov/45),c=Math.cos(orb.th),sn=Math.sin(orb.th);orb.x+=(-c*dx-sn*dy)*k;orb.z+=(sn*dx-c*dy)*k}
+const ptrs=new Map();let down=null,pinch=null;
+cv.addEventListener('contextmenu',e=>e.preventDefault());
+cv.addEventListener('pointerdown',e=>{try{cv.setPointerCapture(e.pointerId)}catch(_){}ptrs.set(e.pointerId,{x:e.clientX,y:e.clientY,btn:e.button});down={x:e.clientX,y:e.clientY,moved:0};pinch=null});
 cv.addEventListener('pointermove',e=>{const p=ptrs.get(e.pointerId);if(!p)return;const dx=e.clientX-p.x,dy=e.clientY-p.y;p.x=e.clientX;p.y=e.clientY;if(down)down.moved+=Math.abs(dx)+Math.abs(dy);
-  if(ptrs.size===2){const [a,b]=[...ptrs.values()];const d=Math.hypot(a.x-b.x,a.y-b.y);if(pinch)orb.r*=pinch/d;pinch=d}else{orb.th-=dx*.006;orb.ph-=dy*.005}placeCam()});
-const up=e=>{ptrs.delete(e.pointerId);if(ptrs.size<2)pinch=0;if(down&&down.moved<8&&e.type==='pointerup')pick(e);if(!ptrs.size)down=null};
+  if(ptrs.size>=2){const [a,b]=[...ptrs.values()];const d=Math.hypot(a.x-b.x,a.y-b.y),ang=Math.atan2(b.y-a.y,b.x-a.x),my=(a.y+b.y)/2,mx=(a.x+b.x)/2;
+    if(pinch){orb.r*=pinch.d/d;let da=ang-pinch.a;if(da>Math.PI)da-=2*Math.PI;if(da<-Math.PI)da+=2*Math.PI;orb.th-=da;orb.ph-=(my-pinch.y)*.006;panBy((mx-pinch.x)*.5,0)}
+    pinch={d,a:ang,y:my,x:mx}}
+  else if(p.btn===2||e.shiftKey||e.ctrlKey){orb.th-=dx*.006;orb.ph-=dy*.005}
+  else panBy(dx,dy);
+  placeCam()});
+const up=e=>{ptrs.delete(e.pointerId);pinch=null;if(down&&down.moved<8&&e.type==='pointerup')pick(e);if(!ptrs.size)down=null};
 cv.addEventListener('pointerup',up);cv.addEventListener('pointercancel',up);
 cv.addEventListener('wheel',e=>{e.preventDefault();orb.r*=1+Math.sign(e.deltaY)*.08;placeCam()},{passive:false});
+let camHold=null;function camStep(){if(!camHold)return;const k=camHold;if(k==='l')orb.th+=.04;if(k==='r')orb.th-=.04;if(k==='u')orb.ph-=.03;if(k==='d')orb.ph+=.03;if(k==='i')orb.r*=.97;if(k==='o')orb.r*=1.03;placeCam();requestAnimationFrame(camStep)}
+document.querySelectorAll('#camCtl [data-c]').forEach(b=>{const k=b.dataset.c;
+  if(k==='h'){b.onclick=()=>{Object.assign(orb,ORB0,{r:innerWidth<760?18:14});placeCam()};return}
+  const st=e=>{e.preventDefault();camHold=k;camStep()},sp=()=>{camHold=null};
+  b.addEventListener('pointerdown',st);b.addEventListener('pointerup',sp);b.addEventListener('pointerleave',sp);b.addEventListener('pointercancel',sp)});
 const ray=new THREE.Raycaster(),mv=new THREE.Vector2();
 function pick(e){const rc=cv.getBoundingClientRect();mv.set((e.clientX-rc.left)/rc.width*2-1,-(e.clientY-rc.top)/rc.height*2+1);ray.setFromCamera(mv,cam);
   const hits=ray.intersectObjects([...markG.children,...hexMeshes,...tokG.children,...dynG.children],true);
@@ -572,7 +586,7 @@ function tradeSheet(){const s=ST,i=s.turn,p=s.players[i];let give='ma',get='gr',
 function openOfferReply(){const s=ST,o=s.offer,key='of'+o.from+'-'+o.to+'-'+s.rev;want=key;if(sheetKey===key)return;sheetKey=key;const t=x=>Object.entries(x).map(([k,v])=>v+' '+RN[k].n).join(', ')||'nada';
   sheet('<h2>Proposta de '+esc(nm(s,o.from))+'</h2>'+(MODE==='local'?'<p class="note">Passe o aparelho para <b>'+esc(nm(s,o.to))+'</b>.</p>':'')+'<p>Você recebe <b>'+esc(t(o.give))+'</b> e entrega <b>'+esc(t(o.get))+'</b>.</p><p class="row"><button class="btn main" id="yes"'+(canPay(s.players[o.to],o.get)?'':' disabled')+'>Aceitar</button><button class="btn" id="no">Recusar</button></p>');
   $('yes').onclick=()=>{closeSheet();commit(s2=>A.offerReply(s2,true))};$('no').onclick=()=>{closeSheet();commit(s2=>A.offerReply(s2,false))}}
-const RULES=()=>'<h2>Hexaterra: regras rápidas</h2><p><b>Objetivo:</b> primeiro a '+WIN+' pontos no seu turno. Aldeia 1, Burgo 2, Monumento 1, Grande Trilha 2 (5+ trilhas seguidas), Maior Milícia 2 (3+ Guardas usadas).</p><p><b>Mapa:</b> 37 hexágonos, 7 de cada terreno e 2 Ermos. As 35 fichas de número são sorteadas, sem 6 e 8 vizinhos; antes da primeira aldeia dá para sortear de novo.</p><p><b>Fundação:</b> em ordem de ida e volta, cada um coloca 1 aldeia e 1 trilha saindo dela, duas vezes. A segunda aldeia já rende 1 recurso de cada terreno vizinho.</p><p><b>Turno:</b> role os 2 dados e o dado de intriga. Todo hexágono com o número rende 1 por aldeia e 2 por burgo nos seus cantos. Depois construa, compre pergaminhos e troque.</p><p><b>Sete:</b> quem tem mais de 7 cartas perde metade (ao acaso), o Bandoleiro bloqueia um hexágono e você rouba 1 recurso de quem tem construção ali.</p><div style="overflow-x:auto"><table><tr><th>O quê</th><th>Custo</th></tr><tr><td>Trilha</td><td>'+costTxt(COST.road)+'</td></tr><tr><td>Aldeia</td><td>'+costTxt(COST.vil)+'</td></tr><tr><td>Burgo</td><td>'+costTxt(COST.burgo)+'</td></tr><tr><td>Pergaminho</td><td>'+costTxt(COST.card)+'</td></tr></table></div><h3>Dado de intriga</h3><table>'+INTR.slice(1).map((I,k)=>'<tr><td>'+(k+1)+'</td><td><b>'+I.n+'</b></td><td>'+I.txt+'</td></tr>').join('')+'</table><h3>Pergaminhos</h3><table>'+Object.values(CARDS).map(C=>'<tr><td><b>'+C.n+'</b></td><td>'+C.txt+'</td></tr>').join('')+'</table><p class="note">1 pergaminho por turno, nunca no turno em que foi comprado. A Guarda pode ser usada antes de rolar. Banco 4:1, portos 3:1 ou 2:1.</p><p><button class="btn" data-close>Fechar</button></p>';
+const RULES=()=>'<h2>Hexaterra: regras rápidas</h2><p><b>Objetivo:</b> primeiro a '+WIN+' pontos no seu turno. Aldeia 1, Burgo 2, Monumento 1, Grande Trilha 2 (5+ trilhas seguidas), Maior Milícia 2 (3+ Guardas usadas).</p><p><b>Câmera:</b> arraste com um dedo para mover o mapa. Com dois dedos: afaste ou junte para o zoom, gire para rodar e suba ou desça para inclinar. No computador, o botão direito gira. Os botões à esquerda também giram, inclinam e aproximam; ⌂ volta à vista inicial.</p><p><b>Mapa:</b> 37 hexágonos: 7 Florestas, 7 Pastos, 7 Lavouras, 6 Barreiros, 6 Serras e 4 Ermos. As 33 fichas de número são sorteadas, sem 6 e 8 vizinhos; antes da primeira aldeia dá para sortear de novo.</p><p><b>Fundação:</b> em ordem de ida e volta, cada um coloca 1 aldeia e 1 trilha saindo dela, duas vezes. A segunda aldeia já rende 1 recurso de cada terreno vizinho.</p><p><b>Turno:</b> role os 2 dados e o dado de intriga. Todo hexágono com o número rende 1 por aldeia e 2 por burgo nos seus cantos. Depois construa, compre pergaminhos e troque.</p><p><b>Sete:</b> quem tem mais de 7 cartas perde metade (ao acaso), o Bandoleiro bloqueia um hexágono e você rouba 1 recurso de quem tem construção ali.</p><div style="overflow-x:auto"><table><tr><th>O quê</th><th>Custo</th></tr><tr><td>Trilha</td><td>'+costTxt(COST.road)+'</td></tr><tr><td>Aldeia</td><td>'+costTxt(COST.vil)+'</td></tr><tr><td>Burgo</td><td>'+costTxt(COST.burgo)+'</td></tr><tr><td>Pergaminho</td><td>'+costTxt(COST.card)+'</td></tr></table></div><h3>Dado de intriga</h3><table>'+INTR.slice(1).map((I,k)=>'<tr><td>'+(k+1)+'</td><td><b>'+I.n+'</b></td><td>'+I.txt+'</td></tr>').join('')+'</table><h3>Pergaminhos</h3><table>'+Object.values(CARDS).map(C=>'<tr><td><b>'+C.n+'</b></td><td>'+C.txt+'</td></tr>').join('')+'</table><p class="note">1 pergaminho por turno, nunca no turno em que foi comprado. A Guarda pode ser usada antes de rolar. Banco 4:1, portos 3:1 ou 2:1.</p><p><button class="btn" data-close>Fechar</button></p>';
 $('bRules').onclick=()=>sheet(RULES());
 $('bLog').onclick=()=>{$('log').hidden=!$('log').hidden};
 $('bQuit').onclick=()=>quit();
