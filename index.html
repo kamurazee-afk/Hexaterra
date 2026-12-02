@@ -118,7 +118,7 @@ td,th{padding:6px;border-bottom:1px solid var(--line);text-align:left}
 <section id="home"><div class="panel" id="homeBody"></div></section>
 
 <script src="https://cdn.jsdelivr.net/npm/three@0.149.0/build/three.min.js"></script>
-<script>if(!window.claude)document.write('<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"><\/script>')</script>
+<script>if(!window.claude)document.write('<script src="https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js"><\/script>')</script>
 <script>
 {
 const $=id=>document.getElementById(id);
@@ -627,68 +627,43 @@ function renderLobby(){
 }
 function route(){const m=/^#sala-([A-Z0-9]{5})$/.exec(location.hash);if(m&&db){if(ROOM!==m[1])enterRoom(m[1])}else if(!ST&&!m)showHome()}
 addEventListener('hashchange',route);
-/* ===== Multijogador sem login: banco de dados falso sobre PeerJS (WebRTC). O anfitrião guarda o estado. ===== */
-function makeP2P(){
-  const store={},docL=[],colL=[];let peer=null,conn=null,hostCode=null,roomCode=null,conns=[],synced=false,retry=0;
+/* ===== Multijogador sem login: salas guardadas num servidor MQTT público (mensagens retidas). Não precisa de anfitrião aberto. ===== */
+function makeMQ(){
+  const BROKER=window.__MQ_URL||'wss://broker.hivemq.com:8884/mqtt',PRE='hexaterra-pops-v2/';
+  const store={},docL=[],colL=[],subs={},known={};
   const segs=p=>p.split('/');
-  const roomOf=p=>segs(p)[1];
-  const emit=()=>{
-    docL.forEach(l=>{if(!synced&&!hostCode)return;const d=store[l.path];l.fn({exists:!!d,data:()=>d&&clone(d),id:segs(l.path).pop()})});
-    colL.forEach(l=>{if(!synced&&!hostCode)return;const n=segs(l.path).length+1;const docs=Object.keys(store).filter(k=>k.startsWith(l.path+'/')&&segs(k).length===n).map(k=>({id:segs(k).pop(),data:()=>clone(store[k])}));l.fn({docs,size:docs.length,empty:!docs.length})});
+  const cli=mqtt.connect(BROKER,{clientId:'hxt_'+Math.random().toString(36).slice(2,12),clean:true,reconnectPeriod:2500,connectTimeout:15000,keepalive:30});
+  let was=false;
+  cli.on('connect',()=>{if(was)flash('Conexão de volta.');was=true});
+  cli.on('offline',()=>{if(was&&ROOM)flash('Sem conexão. Tentando de novo…')});
+  const fire=()=>{
+    docL.forEach(l=>{if(!known[l.path])return;const d=store[l.path];l.fn({exists:!!d,data:()=>d&&clone(d),id:segs(l.path).pop()})});
+    colL.forEach(l=>{const n=segs(l.path).length+1;const docs=Object.keys(store).filter(k=>k.startsWith(l.path+'/')&&segs(k).length===n&&store[k]).map(k=>({id:segs(k).pop(),data:()=>clone(store[k])}));l.fn({docs,size:docs.length,empty:!docs.length})});
   };
-  const persist=()=>{if(hostCode)LS.set('hxt-host-'+hostCode,store)};
-  const apply=(path,data)=>{store[path]=data;persist();emit()};
-  const openPeer=id=>new Promise((res,rej)=>{const p=new Peer(id,Object.assign({debug:0},window.__PEER_OPTS||{}));const t=setTimeout(()=>rej({type:'timeout'}),12000);p.on('open',()=>{clearTimeout(t);res(p)});p.on('error',e=>{clearTimeout(t);rej(e)})});
-  function accept(c){
-    c.on('open',()=>{conns.push(c);c.send({t:'sync',store:Object.fromEntries(Object.entries(store).filter(([k])=>roomOf(k)===hostCode))})});
-    c.on('data',d=>{
-      if(d.t==='hello'){c.uid=d.uid;return}
-      if(d.t!=='set'||roomOf(d.path)!==hostCode)return;
-      const ss=segs(d.path),cur=store[d.path];
-      if(ss.length===4){if(ss[3]!==c.uid)return}
-      else if(ss.length===2){if(!cur||cur.phase==='lobby'||!d.data||d.data.rev<=cur.rev||cur.players[actor(cur)].uid!==c.uid&&cur.players[cur.turn].uid!==c.uid){c.send({t:'set',path:d.path,data:cur});return}}
-      else return;
-      apply(d.path,d.data);conns.forEach(x=>{try{x.send({t:'set',path:d.path,data:d.data})}catch(e){}});
-    });
-    c.on('close',()=>{conns=conns.filter(x=>x!==c)});
-  }
-  async function becomeHost(code,fresh){
-    if(hostCode===code)return;
-    if(peer){try{peer.destroy()}catch(e){}}peer=null;conn=null;
-    const saved=LS.get('hxt-host-'+code);if(saved&&!fresh)Object.assign(store,saved);
-    for(let k=0;k<6;k++){try{peer=await openPeer('hxt-'+code);break}catch(e){if(e.type==='unavailable-id'){await new Promise(r=>setTimeout(r,2500));continue}throw e}}
-    if(!peer)throw{type:'unavailable-id'};
-    hostCode=code;roomCode=code;synced=true;peer.on('connection',accept);
-    peer.on('disconnected',()=>{try{peer.reconnect()}catch(e){}});
-  }
-  async function joinAsClient(code){
-    roomCode=code;synced=false;
-    if(LS.get('hxt-host-'+code)){try{await becomeHost(code);emit();return}catch(e){}}
-    if(!peer||peer.destroyed)peer=await openPeer();
-    const fail=msg=>{docL.forEach(l=>l.err&&l.err({code:'unavailable',message:msg}))};
-    peer.on('error',e=>{if(e.type==='peer-unavailable')fail('Sala não encontrada. O anfitrião precisa estar com o jogo aberto.')});
-    const connect=()=>{conn=peer.connect('hxt-'+code,{reliable:true});
-      conn.on('open',()=>{retry=0;conn.send({t:'hello',uid:ME})});
-      conn.on('data',d=>{if(d.t==='sync'){Object.keys(store).forEach(k=>{if(roomOf(k)===code)delete store[k]});Object.assign(store,d.store);synced=true;emit()}if(d.t==='set'){store[d.path]=d.data;emit()}});
-      conn.on('close',()=>{if(roomCode!==code)return;flash('Conexão com o anfitrião caiu. Tentando de novo…');if(retry++<20)setTimeout(connect,3000)})};
-    connect();
-  }
+  cli.on('message',(topic,buf)=>{if(!topic.startsWith(PRE))return;const path=topic.slice(PRE.length);let d=null;
+    try{const t=buf.toString();d=t?JSON.parse(t):null}catch(e){return}
+    const cur=store[path];if(d&&cur&&segs(path).length===2&&(d.rev||0)<(cur.rev||0))return;
+    store[path]=d;known[path]=true;fire()});
+  const ready=()=>cli.connected?Promise.resolve():new Promise((res,rej)=>{const t=setTimeout(()=>{cli.off('connect',ok);rej({code:'unavailable'})},15000);const ok=()=>{clearTimeout(t);res()};cli.once('connect',ok)});
+  const sub=(topic,cb)=>{if(subs[topic]){cb&&cb();return}subs[topic]=1;ready().then(()=>cli.subscribe(PRE+topic,{qos:1},()=>cb&&cb())).catch(()=>{delete subs[topic];cb&&cb(true)})};
   return {p2p:true,
     doc(path){return{
-      set:async data=>{const code=roomOf(path);
-        if(segs(path).length===2&&data.phase==='lobby'&&hostCode!==code&&!store[path]){await becomeHost(code,true);apply(path,data);return}
-        if(hostCode===code){apply(path,data);conns.forEach(x=>{try{x.send({t:'set',path,data})}catch(e){}});return}
-        if(!conn||!conn.open)throw{code:'unavailable'};store[path]=data;emit();conn.send({t:'set',path,data})},
-      onSnapshot:(fn,err)=>{const l={path,fn,err};docL.push(l);const code=roomOf(path);if(roomCode!==code)joinAsClient(code).catch(()=>err&&err({code:'unavailable'}));else emit();return()=>{const i=docL.indexOf(l);if(i>=0)docL.splice(i,1)}}}},
-    collection(path){return{onSnapshot:(fn,err)=>{const l={path,fn,err};colL.push(l);emit();return()=>{const i=colL.indexOf(l);if(i>=0)colL.splice(i,1)}}}},
-    leave(){roomCode=null;if(conn){try{conn.close()}catch(e){}}conn=null}
+      set:async data=>{await ready();store[path]=data;known[path]=true;fire();
+        await new Promise((res,rej)=>cli.publish(PRE+path,JSON.stringify(data),{qos:1,retain:true},e=>e?rej({code:'unavailable'}):res()))},
+      onSnapshot:(fn,err)=>{const l={path,fn,err};docL.push(l);
+        if(known[path])fire();
+        sub(path,bad=>{if(bad)return err&&err({code:'unavailable',message:'Sem conexão com o servidor do jogo. Verifique a internet e tente de novo.'});
+          setTimeout(()=>{if(!known[path]){known[path]=true;fire()}},3000)});
+        return()=>{const i=docL.indexOf(l);if(i>=0)docL.splice(i,1)}}}},
+    collection(path){return{onSnapshot:(fn,err)=>{const l={path,fn,err};colL.push(l);sub(path+'/+');fire();return()=>{const i=colL.indexOf(l);if(i>=0)colL.splice(i,1)}}}},
+    leave(){}
   };
 }
 async function boot(saved){
   showHome();
   if(saved?.local&&saved.local.game==='hexaterra'){MODE='local';$('home').hidden=true;applyState(saved.local)}
   try{const c=window.claude;if(c?.use){[db,user]=await Promise.all([c.use('db'),c.use('user')]);ME=user?await user.id():null;if(!ME)db=null}
-    else if(window.Peer){db=makeP2P();ME=LS.get('hxt-me');if(!ME){ME='p'+Math.random().toString(36).slice(2,10);LS.set('hxt-me',ME)}}}catch(e){db=null}
+    else if(window.mqtt){db=makeMQ();ME=LS.get('hxt-me');if(!ME){ME='p'+Math.random().toString(36).slice(2,10);LS.set('hxt-me',ME)}}}catch(e){db=null}
   if(!ST)showHome();route();
 }
 window.__hx={get s(){return ST},A,commit,pick:onPick,act:clickAct};
